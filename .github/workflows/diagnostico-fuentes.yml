@@ -1,0 +1,21 @@
+name: Diagnostico fuentes BCB-SD
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostico:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Obtener archivos
+        uses: actions/checkout@v4
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Consultar estaciones y rio Damas sin enviar alertas
+        run: python monitor_fuentes.py

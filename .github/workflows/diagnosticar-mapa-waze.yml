@@ -1,0 +1,48 @@
+name: Diagnosticar mapa Waze incrustado en producción
+on:
+  push:
+    paths:
+      - ".github/workflows/diagnosticar-mapa-waze.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  http-frame-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Comprobar respuesta HTTP de página y Waze sin notificaciones
+        run: |
+          node --input-type=module <<'NODE'
+          const urls=[
+            ["BCBSD HTML","https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev/?tab=map"],
+            ["BCBSD JS","https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev/app.js"],
+            ["Waze iframe ES","https://embed.waze.com/es/iframe?lat=-0.253&lon=-79.175&zoom=12"],
+            ["Waze iframe oficial","https://embed.waze.com/iframe?zoom=12&lat=-0.253&lon=-79.175"],
+            ["Waze sitio","https://www.waze.com/ul?ll=-0.253%2C-79.175&z=10"]
+          ];
+          for(const [name,url] of urls){
+            try{
+              const response=await fetch(url,{redirect:"manual",signal:AbortSignal.timeout(18000),
+                headers:{"user-agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
+                  accept:"text/html,application/xhtml+xml,application/javascript,*/*;q=0.8",
+                  "accept-language":"es-EC,es;q=0.9"}});
+              const responseHeaders={status:response.status,contentType:response.headers.get("content-type"),
+                xFrameOptions:response.headers.get("x-frame-options"),
+                contentSecurityPolicy:response.headers.get("content-security-policy"),
+                redirect:response.headers.get("location"),
+                crossOriginResourcePolicy:response.headers.get("cross-origin-resource-policy"),
+                reportOnlyCsp:response.headers.get("content-security-policy-report-only")};
+              const body=await response.text();
+              console.log(name+": "+JSON.stringify({...responseHeaders,bodyLength:body.length,
+                hasMapPanel:name==="BCBSD HTML"?body.includes('id="mapPanel"'):undefined,
+                hasActualWazeIframe:name==="BCBSD JS"?body.includes("embed.waze.com/es/iframe"):undefined,
+                hasErrorPage:/Access Denied|403 Forbidden|Request blocked|Enable JavaScript and cookies to continue|Attention Required/i.test(body)}));
+            }catch(e){
+              console.log(name+": "+JSON.stringify({error:e.name||"Error",reason:String(e.message).slice(0,150)}));
+            }
+          }
+          NODE

@@ -1,0 +1,85 @@
+name: Activar avisos Waze sin afectar servicios BCB-SD
+# Activación única con Wrangler; no toca códigos, interfaz ni otros secretos.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: activar-waze-bcbsd
+  cancel-in-progress: false
+jobs:
+  waze-opt-in:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 9d8f920d3e5af71a80821fdca30b80ea
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+    defaults:
+      run:
+        working-directory: piloto-push
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verificar credenciales sin mostrarlas
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || exit 1
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || exit 1
+          test -n "$ADMIN_TOKEN" || exit 1
+      - name: Verificar Waze y sensores sin enviar avisos
+        run: |
+          node --input-type=module <<'NODE'
+          const base="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev";
+          async function get(path,admin=false){
+            const response=await fetch(base+path,{headers:{accept:"application/json",
+              ...(admin?{"x-admin-token":process.env.ADMIN_TOKEN}:{})},
+              signal:AbortSignal.timeout(18000)});
+            if(!response.ok)throw Error(path+" HTTP "+response.status);
+            return response.json();
+          }
+          const waze=await get("/api/admin/waze/status",true);
+          if(!waze.configured||waze.stale||!waze.lastSuccessAt||waze.errors?.length)
+            throw Error("Feed Waze no está actualizado; no habilitar avisos.");
+          const b=await get("/api/vigilancia/status");
+          if(!b.operational||!b.sourcesVerified||b.stationsChecked!==5||
+              !b.sat2Verified||!b.sat3Verified)
+            throw Error("Vigilancia actual no pasó la comprobación previa.");
+          console.log("Prevalidación correcta: Waze reciente, 5 estaciones y 2 SAT verificados.");
+          console.log("Waze avisos anteriormente habilitados:",Boolean(waze.notificationsEnabled));
+          NODE
+      - name: Instalar Wrangler
+        run: npm ci --no-audit --no-fund
+      - name: Activar SOLO WAZE_NOTIFY usando Wrangler
+        run: |
+          printf '%s' 'true' | npx wrangler secret put WAZE_NOTIFY --name vigilancia-santo-domingo-piloto
+      - name: Confirmar activación en Cloudflare y vigilancia general
+        run: |
+          node --input-type=module <<'NODE'
+          const base="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev";
+          async function check(path,admin=false){
+            const r=await fetch(base+path,{headers:{accept:"application/json",
+              ...(admin?{"x-admin-token":process.env.ADMIN_TOKEN}:{})},
+              signal:AbortSignal.timeout(18000)});
+            if(!r.ok)throw Error(path+" HTTP "+r.status);
+            return r.json();
+          }
+          let waze;
+          for(let i=0;i<10;i++){
+            waze=await check("/api/admin/waze/status",true);
+            if(waze.notificationsEnabled)break;
+            await new Promise(resolve=>setTimeout(resolve,2500));
+          }
+          if(!waze.notificationsEnabled)throw Error("WAZE_NOTIFY todavía no está activo en Cloudflare.");
+          const b=await check("/api/vigilancia/status");
+          if(!b.operational||!b.sourcesVerified||b.stationsChecked!==5||
+              !b.sat2Verified||!b.sat3Verified)
+            throw Error("Comprobar vigilancia BCB-SD tras cambio de Waze.");
+          console.log("WAZE_ACTIVO:",JSON.stringify({configured:waze.configured,
+            notificationsEnabled:waze.notificationsEnabled,stale:waze.stale,
+            checkedAt:waze.checkedAt}));
+          console.log("BCBSD_OPERATIVO:",JSON.stringify({operational:b.operational,
+            sourcesVerified:b.sourcesVerified,stationsChecked:b.stationsChecked,
+            sat2Verified:b.sat2Verified,sat3Verified:b.sat3Verified}));
+          NODE

@@ -1,0 +1,76 @@
+name: Diagnóstico Telegram grupo y recibos sin reenviar
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/diagnostico-telegram-recibos.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnosticar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Consultar permisos, cola y recibos sin enviar mensajes
+        run: |
+          node --input-type=module <<'NODE'
+          const base='https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev';
+          const dg=await fetch(base+'/api/admin/telegram-group-diagnostics',{
+            method:'POST',headers:{'content-type':'application/json','x-admin-token':process.env.ADMIN_TOKEN},
+            body:'{}',signal:AbortSignal.timeout(30000)});
+          const diagnostic=await dg.json();
+          console.log(JSON.stringify({permissions:diagnostic.diagnostic||null,http:dg.status}));
+          const root='https://api.cloudflare.com/client/v4/accounts/9d8f920d3e5af71a80821fdca30b80ea/storage/kv/namespaces';
+          const headers={authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN};
+          const namespaces=await fetch(root+'?per_page=100',{headers}).then(r=>r.json());
+          if(!namespaces.success)throw Error('No se pudo consultar almacén');
+          const ns=namespaces.result.find(x=>x.title==='vigilancia-santo-domingo-piloto-alerts');
+          if(!ns)throw Error('Almacén no encontrado');
+          const endpoint=root+'/'+ns.id;
+          const read=async key=>{
+            const r=await fetch(endpoint+'/values/'+encodeURIComponent(key),{headers,signal:AbortSignal.timeout(20000)});
+            if(r.status===404)return null;if(!r.ok)throw Error('Lectura de diagnóstico fallida');return r.text();
+          };
+          const map=async(items,fn)=>{const out=[];for(let i=0;i<items.length;i+=5)out.push(...await Promise.all(items.slice(i,i+5).map(fn)));return out;};
+          let cursor,keys=[];
+          for(let page=0;page<4;page++){
+            const u=new URL(endpoint+'/keys');u.searchParams.set('prefix','telegram:pending:');u.searchParams.set('limit','100');
+            if(cursor)u.searchParams.set('cursor',cursor);
+            const d=await fetch(u,{headers,signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+            if(!d.success)throw Error('Cola no disponible');
+            keys.push(...d.result);cursor=d.result_info?.cursor;if(!cursor)break;
+          }
+          const jobs=await map(keys.slice(0,100),async k=>{
+            const raw=await read(k.name);if(!raw)return null;const j=JSON.parse(raw);
+            return {group:j.chatId.startsWith('-'),id:j.alert?.id,title:j.alert?.title,category:j.alert?.category,
+              attempts:j.attempts,nextAt:new Date(j.nextAt).toISOString(),expiresAt:new Date(j.expiresAt).toISOString(),
+              due:j.nextAt<=Date.now(),expired:j.expiresAt<=Date.now(),code:j.lastErrorCode||null,reason:j.lastErrorReason||null};
+          });
+          console.log(JSON.stringify({queueKeys:keys.length,queueTruncated:!!cursor,jobs:jobs.filter(Boolean)}));
+          console.log(JSON.stringify({groupMigrationStored:!!(await read('telegram:migration:-5543255523'))}));
+          const all=[],seen=new Set();let pageCursor;
+          for(let i=0;i<12;i++){
+            const url=new URL(base+'/api/alerts/recent');if(pageCursor)url.searchParams.set('cursor',pageCursor);
+            const page=await fetch(url,{signal:AbortSignal.timeout(20000)}).then(r=>r.json());
+            all.push(...(page.alerts||[]));pageCursor=page.nextCursor;
+            if(!pageCursor||seen.has(pageCursor))break;seen.add(pageCursor);
+          }
+          all.sort((a,b)=>Date.parse(b.publishedAt||b.observedAt)-Date.parse(a.publishedAt||a.observedAt));
+          const recent={alerts:all};
+          const receipts=await map((recent.alerts||[]).slice(0,12),async a=>{
+            const personal=!!await read('telegram:sent:'+a.id+':8616729468');
+            const group=!!await read('telegram:sent:'+a.id+':-5543255523');
+            return {id:a.id,title:a.title,at:a.publishedAt||a.observedAt,personalAccepted:personal,groupAccepted:group};
+          });
+          console.log(JSON.stringify({recentReceipts:receipts,readOnly:true}));
+          NODE
+
+# Revisión de permisos solicitada tras cambio de administrador: 2026-10-15 00:07 Ecuador.
+
+# Comprobar avisos nuevos por estación, sin reenviar: 2026-10-15 00:17 Ecuador.

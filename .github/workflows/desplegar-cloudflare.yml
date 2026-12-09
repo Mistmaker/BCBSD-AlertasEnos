@@ -1,0 +1,201 @@
+name: Publicar Vigilancia SD en Cloudflare
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "piloto-push/**"
+      - ".github/workflows/desplegar-cloudflare.yml"
+      # Documentación y pruebas: no cambian el Worker; no redesplegar ni consumir minutos.
+      # (Las pruebas se ejecutan en el siguiente despliegue y en «Pruebas de PR».)
+      - "!piloto-push/**/*.md"
+      - "!piloto-push/docs/**"
+      - "!piloto-push/test/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vigilancia-sd-cloudflare-pilot
+  cancel-in-progress: false
+
+jobs:
+  desplegar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: piloto-push
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 9d8f920d3e5af71a80821fdca30b80ea
+      ENROLL_CODE: ${{ secrets.ENROLL_CODE }}
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+      VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: piloto-push/package-lock.json
+      - name: Verificar autorizaciones necesarias
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "Falta CLOUDFLARE_API_TOKEN en GitHub Secrets"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "Falta CLOUDFLARE_ACCOUNT_ID en GitHub Secrets"; exit 1; }
+          test -n "$ENROLL_CODE" || { echo "Falta ENROLL_CODE en GitHub Secrets"; exit 1; }
+          test -n "$ADMIN_TOKEN" || { echo "Falta ADMIN_TOKEN en GitHub Secrets"; exit 1; }
+          test -n "$VAPID_SUBJECT" || { echo "Falta VAPID_SUBJECT en GitHub Secrets"; exit 1; }
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+      - name: Ejecutar pruebas
+        run: |
+          node --check src/worker.js
+          node --check src/validate-incident.js
+          node --check public/sw.js
+          node --check public/app.js
+          node --check scripts/cloudflare-prepare.mjs
+          node --check scripts/cloudflare-secrets.mjs
+          node --test test/*.test.mjs
+      - name: Preparar dos almacenes Cloudflare KV
+        run: node scripts/cloudflare-prepare.mjs
+      - name: Publicar aplicación HTTPS en Cloudflare
+        run: |
+          if npx wrangler deploy; then
+            echo "Publicación completada mediante Wrangler."
+          else
+            node scripts/deploy-fallback.mjs
+          fi
+      # Verificación mínima en cada despliegue. Las comprobaciones extensas de producción
+      # (INAMHI, lluvia, Telegram) corren con despliegue manual o «[verificar-despliegue]»
+      # en el mensaje del commit: el Worker ya las ejecuta cada 1–5 minutos.
+      - name: Comprobar que el Worker responde tras el despliegue
+        run: |
+          for i in 1 2 3; do
+            if curl -fsS -m 10 -A 'BCBSD-Despliegue/1.0' https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev/api/health | grep -q '"ok":true'; then echo "Worker operativo."; exit 0; fi
+            sleep 3
+          done
+          echo "El Worker no respondió tras el despliegue"; exit 1
+      - name: Crear claves push una sola vez y guardar secretos
+        run: |
+          if node scripts/verify-configured.mjs; then
+            echo "Claves existentes conservadas."
+          else
+            node scripts/cloudflare-secrets.mjs
+          fi
+      # La captura gráfica INAMHI fue retirada: no reactivar ni verificar
+      # el workflow eliminado, aunque exista un secreto GH_DISPATCH_TOKEN.
+      # Las novedades viales se verifican autónomamente desde el Cron de
+      # Cloudflare. No duplicar la consulta externa durante el despliegue:
+      # el respaldo de noticias puede tardar varios minutos y bloquear la
+      # publicación de una corrección urgente sin mejorar la vigilancia.
+      - name: Comprobar lluvia, Telegram e INAMHI sin emitir alertas
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verificar-despliegue]')
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          node --input-type=module <<'NODE'
+          const base='https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev';
+          const checks={telegram:'/api/telegram/status',lluvia:'/api/rain/status',pronostico:'/api/forecast-daily/status',vigilancia:'/api/vigilancia/status'};
+          const data={};
+          for(const [name,path] of Object.entries(checks)){
+            const response=await fetch(base+path,{signal:AbortSignal.timeout(12000)});
+            if(!response.ok)throw Error(name+' HTTP '+response.status);
+            data[name]=await response.json();
+            if(data[name].ok!==true)throw Error(name+' respondió sin ok=true');
+          }
+          const summary={
+            telegramConfigurado:data.telegram.configured===true,
+            coordinadorLluviaActivo:data.lluvia.enabled===true,
+            coordinadorResponde:data.lluvia.coordinator?.ok===true,
+            ultimoReporteLluvia:data.lluvia.status?.lastReportAt||null,
+            pronosticoTextoActivo:data.pronostico.enabled===true,
+            estacionesBcbConLectura:data.vigilancia.stationsChecked??null,
+            sat2Verificado:data.vigilancia.sat2Verified===true,
+            sat3Verificado:data.vigilancia.sat3Verified===true,
+            fallosPushUltimoCorte:data.vigilancia.failedPush??null,
+            fallosPorProveedor:data.vigilancia.providerFailures||{},
+            ultimoPronostico:data.pronostico.status?.lastPublishedAt||null,
+            nota:'Consulta de lectura: no envía Push ni mensajes Telegram'
+          };
+          console.log(JSON.stringify(summary));
+          if(!summary.telegramConfigurado||!summary.coordinadorLluviaActivo||
+             !summary.coordinadorResponde||!summary.pronosticoTextoActivo)
+            throw Error('Algún canal no está disponible; revisar configuración sin enviar pruebas públicas');
+          NODE
+      - name: Recuperar reporte real y verificar registros sin enviar notificaciones
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verificar-despliegue]')
+        # Si el API de sensores devuelve temporalmente 503, no bloquear
+        # la entrega de avisos viales/INAMHI ni el despliegue ya realizado.
+        continue-on-error: true
+        run: node scripts/verify-live.mjs
+      - name: Comprobar advertencias INAMHI después del despliegue
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verificar-despliegue]')
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 40 \
+            --retry 2 --retry-delay 3 \
+            -X POST 'https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev/api/admin/check-official' \
+            -H 'content-type: application/json' \
+            -H "x-admin-token: $ADMIN_TOKEN" \
+            --data '{}'
+          echo
+      - name: Verificar aviso oficial visible en Situación, sin generar Push
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verificar-despliegue]')
+        run: |
+          set -euo pipefail
+          BASE='https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev'
+          curl --fail-with-body --silent --show-error --max-time 15 "$BASE/api/official/status" > /tmp/official-bcbsd.json
+          curl --fail-with-body --silent --show-error --max-time 15 "$BASE/api/cantonal" > /tmp/cantonal-bcbsd.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const official=JSON.parse(fs.readFileSync("/tmp/official-bcbsd.json","utf8"));
+          const cantonal=JSON.parse(fs.readFileSync("/tmp/cantonal-bcbsd.json","utf8"));
+          const warningLabel=Date.parse(cantonal.officialWarning?.startsAt)>Date.now()?"ADVERTENCIA OFICIAL EMITIDA":"ADVERTENCIA OFICIAL VIGENTE";
+          if(!official.ok || !cantonal.ok || !official.lastCheckedAt)
+            throw Error("No hay confirmación de consulta oficial y Situación.");
+          if(official.activeWarning && (
+            !cantonal.officialWarning ||
+            official.activeWarning.id!==cantonal.officialWarning.id
+          ))throw Error("Advertencia vigente no aparece en Situación.");
+          if(cantonal.officialWarning && cantonal.report &&
+             !String(cantonal.report.advertencia||"").includes(cantonal.officialWarning.title))
+            throw Error("La sección de advertencia no corresponde al aviso oficial activo.");
+          if(cantonal.officialWarning && cantonal.report &&
+             !String(cantonal.report.novedades||"").includes(warningLabel))
+            throw Error("Novedades sigue ocultando la advertencia oficial vigente.");
+          if(cantonal.report && cantonal.newsSummary!==cantonal.report.novedades)
+            throw Error("Novedades del informe difiere del resumen oficial actualizado.");
+          if(cantonal.officialWarning && !String(cantonal.newsSummary||"").includes(warningLabel))
+            throw Error("Novedades no muestra el aviso aunque no haya informe instrumental.");
+          console.log(JSON.stringify({
+            consultaOficial:official.lastCheckedAt,
+            fuente:official.channel,
+            advertenciaVigente:official.activeWarning?.title||"Sin advertencia vigente confirmada en este canal",
+            situacionVisible:!!cantonal.officialWarning,
+            novedadesVigentes:cantonal.newsSummary?.slice(0,240)||null,
+            informeSensorDisponible:!!cantonal.report,
+            observacion:"Consulta de lectura, sin nuevos envíos Push"
+          }));
+          NODE
+      - name: Verificar pronóstico INAMHI y desactivación del scheduler legado
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verificar-despliegue]')
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: node scripts/verify-forecast.mjs
+
+      - name: Detectar y notificar actualizaciones de pronóstico independientes
+
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verificar-despliegue]')
+        run: node scripts/verify-forecast-bulletins.mjs
+      - name: Verificar versión corregida y recursos públicos sin enviar Push
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verificar-despliegue]')
+        run: node scripts/verify-release.mjs
+      - name: Informar resultado final
+        run: |
+          echo "Código publicado. Cloudflare mostrará el enlace *.workers.dev en el paso de despliegue."
+          echo "Reporte real recuperado sin Push. La recepción física en iPhone requiere confirmación en el dispositivo."
+
+
+

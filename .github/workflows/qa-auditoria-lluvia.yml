@@ -1,0 +1,90 @@
+name: QA auditoría de lluvia BCB-SD
+# PR: verificado por «Pruebas de PR (consolidado)» (pruebas-pr.yml). Aquí solo ejecución manual.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/auditoria-lluvia-alluriquin-20261013
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: piloto-push/package-lock.json
+      - name: Instalar dependencias
+        working-directory: piloto-push
+        run: npm ci
+      - name: Verificar sintaxis y reglas
+        working-directory: piloto-push
+        run: npm run check
+      - name: Pruebas de regresión
+        working-directory: piloto-push
+        run: npm test
+      - name: Compilar Worker sin publicar
+        working-directory: piloto-push
+        run: npx wrangler deploy --dry-run
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pruebas Python
+        run: python -m unittest discover
+      - name: Verificar campos reales de lluvia del API sin enviar Push
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,urllib.request
+          try:
+              req=urllib.request.Request("https://monitor.cbsd.gob.ec/api/weather.php",
+                 headers={"Accept":"application/json","User-Agent":"BCBSD-QA/1.0"})
+              with urllib.request.urlopen(req,timeout=20) as response:
+                  raw=response.read(500000)
+              data=json.loads(raw)
+              for s in data.get("devices",[]):
+                  if s.get("id")=="ambient-6":
+                      fields=("id","name","stale","observedAt","hourlyRain","rainRate")
+                      print("ALLURIQUIN_API:",json.dumps({k:s.get(k) for k in fields},
+                        ensure_ascii=False))
+                      print("CAMPOS_LLUVIAS_DISPONIBLES:",
+                        sorted(k for k in s if "rain" in k.lower() or "lluv" in k.lower()))
+          except Exception as exc:
+              print("API_DIAGNOSTICO_NO_DISPONIBLE:",type(exc).__name__)
+          PY
+      - name: Comprobar recepción en Worker producción sin publicar avisos
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,urllib.request,urllib.parse
+          base="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev"
+          def get(route):
+              try:
+                  req=urllib.request.Request(base+route,headers={"Accept":"application/json",
+                    "User-Agent":"BCBSD-QA-LECTURA/1.0"})
+                  with urllib.request.urlopen(req,timeout=18) as response:
+                      return json.loads(response.read(200000))
+              except Exception as exc:
+                  print("GET_ERROR",route,type(exc).__name__)
+                  return {}
+          status=get("/api/vigilancia/status")
+          show=("lastCheckedAt","stale","operational","newCandidates","acceptedPush",
+            "failedPush","duplicateAlerts","unacceptedAlerts","errors")
+          print("PUSH_STATUS:",json.dumps({k:status.get(k) for k in show},ensure_ascii=False))
+          visual=get("/api/weather-visual")
+          stations=visual.get("report",{}).get("stations",[]) if isinstance(visual.get("report"),dict) else []
+          print("X6_VISUAL:",json.dumps(next((s for s in stations if s.get("id")=="ambient-6"),None),ensure_ascii=False))
+          cursor=""
+          for n in range(3):
+              page=get("/api/alerts/recent"+("?cursor="+urllib.parse.quote(cursor) if cursor else ""))
+              matches=[{k:a.get(k) for k in ("title","location","category","observedAt","publishedAt")}
+                for a in page.get("alerts",[]) if "alluri" in str(a.get("title","")).lower() or
+                "alluri" in str(a.get("location","")).lower()]
+              print("HISTORIAL_ALLURIQUIN_PAGINA",n+1,json.dumps(matches,ensure_ascii=False))
+              cursor=page.get("nextCursor")
+              if not cursor:break
+          PY

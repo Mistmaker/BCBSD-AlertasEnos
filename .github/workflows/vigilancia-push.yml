@@ -1,0 +1,99 @@
+name: Vigilancia Push SAT y estaciones
+
+on:
+  workflow_dispatch:
+    inputs:
+      enviar_alertas:
+        description: Enviar notificaciones reales si hay novedades verificadas y ascensos SAT
+        type: boolean
+        default: false
+  schedule:
+    # Respaldo cada 12 h (ahorro de minutos); Cloudflare mantiene el monitoreo SAT/estaciones
+    # y las notificaciones operativas minuto a minuto.
+    - cron: '12 */12 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'vigilancia_push.py'
+      - 'vigilancia_oficial_push.py'
+      - 'reporte_enos_push.py'
+      - 'recomendaciones_push.py'
+      - 'vigilancia_bcb.py'
+      - 'test_vigilancia_oficial_push.py'
+      - 'test_vigilancia_push.py'
+      - 'test_sat_ascenso.py'
+      - 'test_reporte_enos_push.py'
+      - 'test_respaldo_delegacion.py'
+      - '.github/workflows/vigilancia-push.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vigilancia-push-sat-estaciones
+  cancel-in-progress: false
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar lector de boletines oficiales
+        run: python -m pip install pypdf==6.1.1
+
+      - name: Probar ascensos SAT, lluvia y antirrepetición sin enviar alertas
+        run: python -m unittest -v test_vigilancia_push.py test_sat_ascenso.py test_vigilancia_oficial_push.py test_reporte_enos_push.py test_respaldo_delegacion.py
+
+      - name: Recuperar estado de la última vigilancia
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run list --workflow vigilancia-push.yml --branch main --status completed --limit 40 --json databaseId --jq '.[].databaseId' > ejecuciones_push.txt
+          while IFS= read -r run_id; do
+            [ -n "$run_id" ] || continue
+            mkdir -p recuperado_push
+            if gh run download "$run_id" --name historial-vigilancia-push --dir recuperado_push 2>/dev/null; then
+              if [ -s recuperado_push/historial_push.json ]; then
+                cp recuperado_push/historial_push.json .
+                echo 'Estado Push anterior recuperado.'
+                break
+              fi
+            fi
+            rm -rf recuperado_push
+          done < ejecuciones_push.txt
+
+      - name: Consultar SAT 2, SAT 3 y cinco estaciones y notificar solo novedades verificadas
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          ENVIAR_PUSH: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.enviar_alertas)) && 'true' || 'false' }}
+        run: |
+          if [ "$ENVIAR_PUSH" = 'true' ] && [ -z "$ADMIN_TOKEN" ]; then
+            echo 'No está configurado ADMIN_TOKEN, no se enviarán notificaciones.'
+            exit 1
+          fi
+          python vigilancia_push.py
+
+      - name: Preservar estado y verificación incluso ante fallos de conexión
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event_name == 'push' && 'verificacion-previa-push' || 'historial-vigilancia-push' }}
+          path: |
+            historial_push.json
+            verificacion_push.json
+          if-no-files-found: warn
+          retention-days: 60
+

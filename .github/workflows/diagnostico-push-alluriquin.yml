@@ -1,0 +1,42 @@
+name: Diagnóstico público Push Alluriquín
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/diagnostico-push-alluriquin.yml'
+permissions:
+  contents: read
+jobs:
+  read_only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Consultar estado instrumental y códigos Push sin enviar avisos
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,urllib.request
+          base="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev"
+          for route in ("/api/health","/api/vigilancia/status","/api/diagnostico-lluvia"):
+              req=urllib.request.Request(base+route,headers={"Accept":"application/json","User-Agent":"BCBSD-QA-LECTURA/1.0"})
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as resp:
+                      data=json.loads(resp.read(200000))
+                  if route.endswith("/status"):
+                      keys=("lastCheckedAt","stale","operational","newCandidates",
+                            "acceptedPush","failedPush","providerFailures","unacceptedAlerts","errors","alluriquin","lastRainPush","lastFailedRainPush")
+                      data={k:data.get(k) for k in keys}
+                  if route.endswith("diagnostico-lluvia"):
+                      diagnosis=data.get("diagnostic") or {}
+                      allu=next((s for s in diagnosis.get("stations",[]) if s.get("id")=="ambient-6"),None)
+                      data={"checkedAt":diagnosis.get("checkedAt"),"ageMinutes":data.get("ageMinutes"),
+                            "stale":data.get("stale"),"alluriquin":allu}
+                  print(route,json.dumps(data,ensure_ascii=False))
+              except Exception as exc:
+                  print(route,"ERROR",type(exc).__name__)
+          PY
+
+# Segunda verificación del cron tras despliegue e92c43e.
+
+# Verificación tercera, identificar fase VAPID/transporte del TypeError.

@@ -1,0 +1,78 @@
+name: Vigilancia integral BCB-SD
+on:
+  workflow_dispatch:
+  schedule:
+    # El SAT y las estaciones mantienen vigilancia autónoma por minuto en Cloudflare.
+    # GitHub se conserva como respaldo cada 12 horas (ahorro de minutos de Actions).
+    - cron: '7 */12 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'vigilancia_bcb.py'
+      - 'test_vigilancia_bcb.py'
+      - '.github/workflows/monitoreo-damas.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: monitoreo-damas-historial
+  cancel-in-progress: false
+jobs:
+  monitoreo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Descargar archivos
+        uses: actions/checkout@v4
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Preparar lectura de boletines oficiales
+        run: python -m pip install 'pypdf==6.1.1'
+      - name: Verificar lógica sin mensajes externos
+        run: python -m unittest -v test_vigilancia_bcb.py
+      - name: Recuperar historial y cola de avisos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run list --workflow monitoreo-damas.yml --branch main --status completed --limit 40 --json databaseId --jq '.[].databaseId' > ejecuciones_anteriores.txt
+          while IFS= read -r run_id; do
+            [ -n "$run_id" ] || continue
+            mkdir -p recuperado
+            if gh run download "$run_id" --name historial-damas --dir recuperado; then
+              if [ -s recuperado/historial_vigilancia.json ]; then
+                cp recuperado/historial_vigilancia.json .
+                if [ -s recuperado/historial_rio_damas.json ]; then
+                  cp recuperado/historial_rio_damas.json .
+                fi
+                echo 'Historial integral recuperado.'
+                break
+              fi
+              if [ -s recuperado/historial_rio_damas.json ]; then
+                cp recuperado/historial_rio_damas.json .
+                echo 'Historial SAT recuperado para migración.'
+                break
+              fi
+            fi
+            rm -rf recuperado
+          done < ejecuciones_anteriores.txt
+      - name: Vigilar estaciones, SAT, INAMHI, SNGR
+        env:
+          # WhatsApp sustituido por Telegram; Web Push permanece en Cloudflare.
+          ENVIAR_WHATSAPP: "false"
+        run: python vigilancia_bcb.py
+      - name: Conservar historial y verificación incluso si una fuente falla
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: historial-damas
+          path: |
+            historial_vigilancia.json
+            historial_rio_damas.json
+            verificacion_vigilancia.json
+          if-no-files-found: error
+          retention-days: 60

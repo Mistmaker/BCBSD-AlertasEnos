@@ -1,0 +1,60 @@
+name: Diagnóstico Waze Cloudflare (solo lectura)
+# Verificación tras configurar WAZE_FEED_URL; no modifica el Worker ni genera mensajes.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/diagnosticar-waze-en-vivo.yml"
+permissions:
+  contents: read
+jobs:
+  comprobar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+    steps:
+      - name: Verificar Waze y vigilancia actual sin emitir avisos
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json,os,time,urllib.request,urllib.error
+          base="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev"
+          admin=os.environ.get("ADMIN_TOKEN")
+          if not admin:raise SystemExit("Sin ADMIN_TOKEN: diagnóstico no autorizado.")
+          waze=None
+          for attempt in range(18):
+              req=urllib.request.Request(base+"/api/admin/waze/status",headers={
+                  "x-admin-token":admin,"Accept":"application/json",
+                  "User-Agent":"BCBSD-ReadOnly-WazeDiagnostic/1.0"})
+              try:
+                  with urllib.request.urlopen(req,timeout=20) as r:waze=json.load(r)
+                  break
+              except urllib.error.HTTPError as e:
+                  if e.code in (404,502,503) and attempt<17:
+                      time.sleep(7);continue
+                  raise SystemExit("Diagnóstico Waze HTTP "+str(e.code))
+              except (TimeoutError,urllib.error.URLError):
+                  if attempt<17:time.sleep(7);continue
+                  raise SystemExit("Diagnóstico Waze no disponible tras reintentos.")
+          fields=("configured","notificationsEnabled","checkedAt","feedUpdatedAt",
+                  "lastSuccessAt","ageMinutes","stale")
+          print("WAZE_ESTADO:",json.dumps({k:waze.get(k) for k in fields},ensure_ascii=False))
+          print("WAZE_CONTEOS:",json.dumps(waze.get("totals") or {},ensure_ascii=False)[:1000])
+          print("WAZE_METRICAS:",json.dumps(waze.get("metrics") or {},ensure_ascii=False))
+          for a in waze.get("alerts") or []:
+              fields=("id","category","street","city","scope","reportedAt","ageMinutes","reliability","confidence","detail")
+              print("WAZE_REPORTE:",json.dumps({k:a.get(k) for k in fields},ensure_ascii=False))
+          print("WAZE_ERRORES:",json.dumps(waze.get("errors") or [],ensure_ascii=False)[:500])
+          if waze.get("configured") is False:
+              print("ACCION_PENDIENTE: añadir WAZE_FEED_URL como secreto en Cloudflare Worker.")
+          elif waze.get("stale"):
+              print("ACCION_PENDIENTE: verificar lectura del Waze Data Feed.")
+          else:print("WAZE_LECTURA: feed reciente en Cloudflare.")
+          req=urllib.request.Request(base+"/api/vigilancia/status",headers={
+              "Accept":"application/json","User-Agent":"BCBSD-ReadOnly-WazeDiagnostic/1.0"})
+          with urllib.request.urlopen(req,timeout=20) as r:health=json.load(r)
+          print("VIGILANCIA_BCBSD:",json.dumps({k:health.get(k) for k in
+              ("operational","sourcesVerified","stationsChecked","sat2Verified","sat3Verified",
+               "devicesRegistered","minutesSinceCheck")},ensure_ascii=False))
+          PY

@@ -1,0 +1,39 @@
+name: Verificar franja gráfica INAMHI en producción (solo lectura)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/qa-verificar-franja-publica.yml']
+permissions:
+  contents: read
+jobs:
+  auditar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Comprobar imagen, fuente, UI y programación sin Push
+        run: |
+          python - <<'PY'
+          import json,urllib.request,datetime
+          base='https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev'
+          headers={'user-agent':'BCBSD-GraphicQA/1.0','accept':'application/json'}
+          def url(path,accept=None):
+            h={**headers}
+            if accept:h['accept']=accept
+            with urllib.request.urlopen(urllib.request.Request(base+path,headers=h),timeout=22) as r:
+              return r.status,r.headers,r.read(2_000_001)
+          _,_,body=url('/api/forecast-graphic/status')
+          status=json.loads(body)
+          assert status.get('available') and status.get('date')=='2026-10-17',status
+          assert status.get('meta',{}).get('source') in ('pdf','map'),status
+          code,h,png=url('/api/forecast-graphic?date=2026-10-17','image/png')
+          assert code==200 and h.get('content-type','').startswith('image/png'),(code,h)
+          assert png[:8]==bytes([137,80,78,71,13,10,26,10]) and 1000<len(png)<1_800_000
+          _,_,app=url('/app.js','text/javascript')
+          assert b'enosForecastGraphic' in app and b'/api/forecast-graphic?date=' in app
+          _,_,forecast=url('/api/forecast-daily/status')
+          state=json.loads(forecast).get('status') or {}
+          print(json.dumps({'graphic':status,'imageBytes':len(png),
+            'forecastDailyState':state.get('state'),
+            'forecastPublishedAt':state.get('publishedAt'),
+            'notificationSent':False},ensure_ascii=False))
+          PY

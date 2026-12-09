@@ -1,0 +1,65 @@
+name: QA Cloudflare API en vivo (solo lectura)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/qa-cloudflare-readonly.yml'
+      - 'scripts/cloudflare_readonly_audit.py'
+
+permissions:
+  contents: read
+
+jobs:
+  auditar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
+
+      - name: Validar sintaxis del diagnostico
+        run: python -m py_compile scripts/cloudflare_readonly_audit.py
+
+      - name: Consultar Cloudflare y fuentes sin publicar ni notificar
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: python scripts/cloudflare_readonly_audit.py
+
+      - name: Guardar auditoria HTTP
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-auditoria-solo-lectura
+          path: cloudflare_auditoria_solo_lectura.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  validar_aplicacion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: piloto-push/package-lock.json
+      - name: Instalar dependencias sin modificar el lock
+        working-directory: piloto-push
+        run: npm ci --no-audit --no-fund
+      - name: Comprobar sintaxis
+        working-directory: piloto-push
+        run: npm run check
+      - name: Pruebas de regresion
+        working-directory: piloto-push
+        run: npm test
+      - name: Compilar Worker sin desplegar
+        working-directory: piloto-push
+        run: npx wrangler deploy --dry-run
+      - name: Comprobar version publica e interfaz (solo GET)
+        working-directory: piloto-push
+        run: node scripts/verify-release.mjs

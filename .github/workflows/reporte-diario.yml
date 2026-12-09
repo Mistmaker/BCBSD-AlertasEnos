@@ -1,0 +1,27 @@
+
+name: Reporte Meteorologico BCB-SD (solo manual, sin 08h00)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reporte:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Descargar archivos
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ejecutar reporte meteorologico
+        env:
+          ENVIAR_WHATSAPP: "false"
+        run: python reporte_meteorologico.py

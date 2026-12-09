@@ -1,0 +1,48 @@
+name: Pruebas de PR (consolidado)
+# Única verificación automática de pull requests. Sustituye a las revisiones
+# duplicadas (QA Damas, QA lluvia, piloto Web Push y QA Waze),
+# que quedan disponibles solo de forma manual (workflow_dispatch).
+# Un commit nuevo en el mismo PR cancela la ejecución anterior.
+on:
+  pull_request:
+    branches: [main]
+    # Al abrir o marcar listo para revisión. Cada push a main vuelve a ejecutar las
+    # pruebas completas en el despliegue, que bloquea la publicación si fallan.
+    types: [opened, reopened, ready_for_review]
+    paths:
+      - 'piloto-push/**'
+      - '*.py'
+      - '.github/workflows/pruebas-pr.yml'
+      - '!**/*.md'
+      - '!piloto-push/docs/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pruebas-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  pruebas:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: piloto-push/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Aplicación y Telegram (sintaxis y pruebas completas)
+        working-directory: piloto-push
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+          npm test
+      - name: Pruebas Python del repositorio
+        run: |
+          python -m pip install -q pypdf==6.1.1
+          python -m unittest discover -p 'test_*.py' -q

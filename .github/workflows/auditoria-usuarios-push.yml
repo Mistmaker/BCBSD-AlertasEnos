@@ -1,0 +1,70 @@
+name: Auditoria de usuarios y suscripciones BCB-SD
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/auditoria-usuarios-push.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+    steps:
+      - name: Revisar usuarios sin modificar KV ni divulgar nombres
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,os,urllib.request
+          base="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev"
+          token=os.environ.get("ADMIN_TOKEN")
+          if not token:raise SystemExit("No existe ADMIN_TOKEN")
+          request=urllib.request.Request(base+"/api/admin/people",
+            headers={"x-admin-token":token,"Accept":"application/json",
+              "User-Agent":"BCBSD-QA-LECTURA/1.0"})
+          with urllib.request.urlopen(request,timeout=30) as resp:
+              data=json.loads(resp.read(50000))
+          if not data.get("ok"):raise SystemExit("No fue posible validar listado.")
+          people=data.get("people") or []
+          valid=[p for p in people if not p.get("revokedAt")]
+          revoked=[p for p in people if p.get("revokedAt")]
+          legacy=data.get("legacy") or []
+          summary={
+            "totalInvitaciones":len(people),
+            "usuariosActivos":len(valid),
+            "usuariosRevocados":len(revoked),
+            "activosConDispositivo":sum(1 for p in valid if p.get("devices",0)>0),
+            "activosSinDispositivo":sum(1 for p in valid if p.get("devices",0)==0),
+            "dispositivosDeUsuariosActivos":sum(p.get("devices",0) for p in valid),
+            "dispositivosAnterioresSinUsuarioIndividual":len(legacy),
+            "dispositivosRegistrados":data.get("deviceCount"),
+            "capacidadMaxima":data.get("maxDevices"),
+            "activosConCodigoOriginalAsociado":sum(1 for p in valid if p.get("codeRetained") is True),
+            "revocadosConCodigoOriginalAsociado":sum(1 for p in revoked if p.get("codeRetained") is True),
+            "revocadosSinCodigoAsociado":sum(1 for p in revoked if p.get("codeRetained") is False)
+          }
+          print("ESTADO_USUARIOS_PUSHSIN_DATOS_PERSONALES:",json.dumps(summary,ensure_ascii=False))
+          print("CAPACIDAD_DISPONIBLE:",max(0,(summary["capacidadMaxima"] or 0)-(summary["dispositivosRegistrados"] or 0)))
+          from collections import Counter
+          from datetime import datetime,timezone,timedelta
+          ec=timezone(timedelta(hours=-5))
+          def local(text):
+              if not text:return None
+              try:
+                  return datetime.fromisoformat(text.replace("Z","+00:00")).astimezone(ec)
+              except (ValueError,TypeError):return None
+          created=Counter(local(p.get("createdAt")).strftime("%Y-%m-%d") for p in people if local(p.get("createdAt")))
+          revokedByDay=Counter(local(p.get("revokedAt")).strftime("%Y-%m-%d") for p in revoked if local(p.get("revokedAt")))
+          revokedByHour=Counter(local(p.get("revokedAt")).strftime("%Y-%m-%d %H:00") for p in revoked if local(p.get("revokedAt")))
+          latest=sorted((p.get("revokedAt") for p in revoked if p.get("revokedAt")),reverse=True)[:4]
+          print("CREADOS_POR_DIA_EC:",json.dumps(dict(created),ensure_ascii=False,sort_keys=True))
+          print("REVOCADOS_POR_DIA_EC:",json.dumps(dict(revokedByDay),ensure_ascii=False,sort_keys=True))
+          print("REVOCADOS_POR_HORA_EC:",json.dumps(dict(revokedByHour),ensure_ascii=False,sort_keys=True))
+          print("FECHAS_ULTIMAS_REVOCACIONES_UTC:",json.dumps(latest))
+          print("ACTIVOS_RECIENTES_POR_DIA_EC:",json.dumps(dict(Counter(local(p.get("createdAt")).strftime("%Y-%m-%d") for p in valid if local(p.get("createdAt")))),sort_keys=True))
+          if summary["dispositivosRegistrados"]!=summary["dispositivosDeUsuariosActivos"]+summary["dispositivosAnterioresSinUsuarioIndividual"]:
+              print("ADVERTENCIA: el total no concuerda con los usuarios activos; revisar registro en KV")
+          PY

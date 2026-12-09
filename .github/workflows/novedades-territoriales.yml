@@ -1,0 +1,29 @@
+name: Novedades e incidentes territoriales BCB-SD
+on:
+  workflow_dispatch:
+  schedule:
+    # Respaldo cada 6 h: Cloudflare vigila fuentes territoriales cada 5 min.
+    - cron: "7 */6 * * *"
+permissions:
+  contents: read
+concurrency:
+  group: novedades-territoriales
+  cancel-in-progress: false
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: piloto-push
+    env:
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Detectar novedades públicas y publicar revisiones verificadas
+        run: node scripts/verify-roads.mjs
+      - name: Revisar actualizaciones de pronóstico nacional
+        run: node scripts/verify-forecast-bulletins.mjs

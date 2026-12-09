@@ -1,0 +1,38 @@
+name: Revisar preparación de Vigilancia SD
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/verificar_preparacion_push.py'
+      - '.github/workflows/revisar-preparacion-push.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verificar Cloudflare y dispositivos sin enviar notificaciones
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: python scripts/verificar_preparacion_push.py
+      - name: Verificar tarea horaria y ejecuciones reales
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh api "repos/$GH_REPO/actions/workflows/vigilancia-push.yml" --jq '{state: .state, path: .path}'
+          gh api "repos/$GH_REPO/actions/workflows/vigilancia-push.yml/runs?event=schedule&per_page=5" --jq '{total_count: .total_count, runs: [.workflow_runs[] | {id, created_at, status, conclusion}]}'
+      - name: Guardar resultado sin datos personales
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preparacion-push
+          path: preparacion_push.json
+          retention-days: 14

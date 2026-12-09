@@ -1,0 +1,36 @@
+name: QA diagnóstico Cloudflare 503 sin ocultar sensores
+
+on:
+  push:
+    branches:
+      - fix/diagnostico-503-sin-ocultar-estaciones-20261017
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: piloto-push/package-lock.json
+      - name: Instalar dependencias
+        working-directory: piloto-push
+        run: npm ci --no-audit --no-fund
+      - name: Comprobar sintaxis
+        working-directory: piloto-push
+        run: npm run check
+      - name: Pruebas integrales Push Telegram SAT y lluvia
+        working-directory: piloto-push
+        run: npm test
+      - name: Compilación Cloudflare en seco
+        working-directory: piloto-push
+        run: npx wrangler deploy --dry-run
+      - name: Pruebas Python de respaldo
+        run: python -m unittest discover

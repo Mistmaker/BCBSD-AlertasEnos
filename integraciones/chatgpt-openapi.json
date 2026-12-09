@@ -1,0 +1,149 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "BCB-SD — API de consulta ChatGPT y Claude (solo lectura)",
+    "version": "1.0.0",
+    "description": "Consulta de datos de vigilancia ya procesados por Cloudflare. Esta interfaz no emite alertas ni modifica sensores, usuarios, suscripciones o configuraciones."
+  },
+  "servers": [
+    {
+      "url": "https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev"
+    }
+  ],
+  "paths": {
+    "/api/integrations/chatgpt/summary": {
+      "get": {
+        "operationId": "consultarVigilanciaBCBSD",
+        "summary": "Consultar situación instrumental y vial resumida",
+        "security": [
+          {
+            "bridgeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resumen de lectura sin información privada de dispositivos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "readOnly": {
+                      "type": "boolean"
+                    },
+                    "generatedAt": {
+                      "type": "string"
+                    },
+                    "weather": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "monitoring": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "roads": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "official": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "forecast": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token no autorizado"
+          },
+          "404": {
+            "description": "Integración desactivada: falta token independiente"
+          }
+        }
+      }
+    },
+    "/api/integrations/claude/summary": {
+      "get": {
+        "operationId": "consultarVigilanciaBCBSDClaude",
+        "summary": "Consultar situación instrumental y vial resumida",
+        "security": [
+          {
+            "claudeBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resumen de lectura sin información privada de dispositivos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "readOnly": {
+                      "type": "boolean"
+                    },
+                    "generatedAt": {
+                      "type": "string"
+                    },
+                    "weather": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "monitoring": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "roads": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "official": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "forecast": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token no autorizado"
+          },
+          "404": {
+            "description": "Integración desactivada: falta token independiente"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bridgeBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Token exclusivo CHATGPT_BRIDGE_TOKEN. No usar ADMIN_TOKEN ni VAPID."
+      },
+      "claudeBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Clave exclusiva CLAUDE_BRIDGE_TOKEN; distinta de la de ChatGPT"
+      }
+    }
+  }
+}

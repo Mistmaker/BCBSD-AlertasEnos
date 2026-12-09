@@ -1,0 +1,8 @@
+{
+  "noticeMeters": 2.0,
+  "warningMeters": 2.49,
+  "redMeters": 3.0,
+  "alertMeters": 4,
+  "repeatRiseMeters": 0.1,
+  "silenceMinutes": 30
+}

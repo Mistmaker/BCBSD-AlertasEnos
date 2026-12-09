@@ -1,0 +1,36 @@
+name: Prueba única Telegram personal y grupo
+on:
+  workflow_run:
+    workflows: ["Publicar Vigilancia SD en Cloudflare"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: prueba-telegram-unica
+  cancel-in-progress: false
+jobs:
+  probar:
+    if: github.run_attempt == 1 && github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[prueba-telegram-unica]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verificar únicamente Telegram sin emitir Push ni incidentes
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node --input-type=module <<'NODE'
+          if(!process.env.ADMIN_TOKEN)throw Error("Falta autorización admin");
+          const r=await fetch("https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev/api/admin/test-telegram",{
+            method:"POST",headers:{"content-type":"application/json","x-admin-token":process.env.ADMIN_TOKEN},
+            body:JSON.stringify({runId:"connection-"+process.env.RUN_ID,expectedChats:["8616729468","-5543255523"]}),
+            signal:AbortSignal.timeout(45000),redirect:"error"
+          });
+          const data=await r.json();
+          console.log(JSON.stringify({http:r.status,ok:data.ok,test:data.test,attempted:data.attempted,accepted:data.accepted,failed:data.failed,errors:data.errors,skipped:data.skipped,reason:data.reason,error:data.error}));
+          if(!r.ok||!data.ok)process.exitCode=1;
+          NODE

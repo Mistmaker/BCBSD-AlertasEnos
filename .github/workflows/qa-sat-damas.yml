@@ -1,0 +1,45 @@
+name: QA niveles río Damas (sin publicar)
+# PR: verificado por «Pruebas de PR (consolidado)» (pruebas-pr.yml). Aquí solo ejecución manual.
+on:
+  push:
+    branches:
+      - feature/sat-damas-push-backup-20261014
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  js-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: piloto-push
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Instalar dependencias sin enviar notificaciones
+        run: npm ci --no-audit --no-fund
+      - name: Validar sintaxis y ejecutar pruebas completas
+        run: |
+          node --check src/native-monitor.js
+          node --check src/monitor-availability.js
+          node --check src/worker.js
+          npm test
+      - name: Construir Worker sin desplegarlo
+        run: npx wrangler deploy --dry-run --outdir /tmp/sat-damas-qa
+  python-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar lector de advertencias
+        run: python -m pip install pypdf==6.1.1
+      - name: Compilar Python y ejecutar pruebas sin alertas reales
+        run: |
+          python -m py_compile vigilancia_push.py
+          python -m unittest -v test_sat_ascenso.py test_vigilancia_push.py test_vigilancia_oficial_push.py test_reporte_enos_push.py

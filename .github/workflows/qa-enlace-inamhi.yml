@@ -1,0 +1,27 @@
+name: QA enlace gráfico oficial INAMHI (sin publicar)
+on:
+  push:
+    branches: [fix/enlace-fuente-inamhi-20261017]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: piloto-push/package-lock.json
+      - name: Instalar dependencias
+        working-directory: piloto-push
+        run: npm ci --no-audit --no-fund
+      - name: Probar aplicación y enlaces
+        working-directory: piloto-push
+        run: npm test
+      - name: Compilar Worker sin desplegar
+        working-directory: piloto-push
+        run: npx wrangler deploy --dry-run

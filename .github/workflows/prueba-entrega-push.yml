@@ -1,0 +1,56 @@
+name: Prueba controlada de entrega Push
+
+on:
+  workflow_dispatch:
+    inputs:
+      enviar_prueba:
+        description: Enviar una notificación identificada como PRUEBA a los teléfonos inscritos
+        type: boolean
+        required: true
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/probar_entrega_push.py'
+      - '.github/workflows/prueba-entrega-push.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prueba-push-controlada
+  cancel-in-progress: false
+
+jobs:
+  comprobar:
+    # Previene notificaciones accidentales en pushes normales.
+    if: >-
+      ${{
+        (github.event_name == 'workflow_dispatch' && inputs.enviar_prueba) ||
+        (github.event_name == 'push' &&
+         contains(github.event.head_commit.message, '[ejecutar-prueba-push]'))
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Comprobar el detector real sin enviar alarmas ficticias
+        run: python -m unittest -v test_vigilancia_push.py
+
+      - name: Enviar una sola notificación marcada como PRUEBA
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: python scripts/probar_entrega_push.py
+
+      - name: Conservar informe de aceptación por servicio Push
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultado-prueba-push
+          path: resultado_prueba_push.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,55 @@
+name: Diagnóstico pronóstico INAMHI 17-oct (solo lectura)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/diagnostico-pronostico-en-vivo.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Preparar verificador PDF
+        run: python -m pip install --quiet pypdf==6.1.1
+      - name: Consultar estado diario, PDF y API INAMHI sin enviar mensajes
+        run: |
+          python - <<'PY'
+          import urllib.request,json,io,re,datetime
+          from pypdf import PdfReader
+          base='https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev'
+          for name,path in [('diario','/api/forecast-daily/status'),('estructurado','/api/forecast'),('pronosticos-pdf','/api/forecast-updates/status'),('alertas','/api/alerts/recent')]:
+            try:
+              req=urllib.request.Request(base+path,headers={'accept':'application/json','user-agent':'BCBSD-ForecastQA/1.0'})
+              with urllib.request.urlopen(req,timeout=12) as r:
+                body=json.load(r)
+              if name=='alertas':
+                alerts=body.get('alerts') or []
+                print(name,json.dumps({'count':len(alerts),'forecastAlertTitles':[{'title':a.get('title'),'date':a.get('observedAt'),'category':a.get('category')} for a in alerts if 'pronost' in str(a.get('category','')).lower()][:6]},ensure_ascii=False))
+              elif name=='diario':
+                print(name,json.dumps(body,ensure_ascii=False)[:3500])
+              else:
+                print(name,json.dumps({k:body.get(k) for k in ['ok','pending','forecast','status','errors','checkedAt']},ensure_ascii=False)[:1900])
+            except Exception as e:print(name,'ERROR',type(e).__name__,str(e)[:90])
+          url='https://www.inamhi.gob.ec/pronostico/PronosticoEcuador.pdf'
+          try:
+            req=urllib.request.Request(url+'?revision=20261017-diagnostico',headers={'cache-control':'no-cache','user-agent':'BCBSD-ForecastQA/1.0'})
+            with urllib.request.urlopen(req,timeout=25) as response:
+              limit=32_000_000
+              pdf=response.read(limit+1)
+              print('PDF_STATUS',response.status,'BYTES',len(pdf),'DECLARED_SIZE',response.headers.get('content-length'),'LAST_MODIFIED',response.headers.get('last-modified'),'TYPE',response.headers.get('content-type'))
+            if pdf.startswith(b'%PDF-') and len(pdf)<=32_000_000:
+              document=PdfReader(io.BytesIO(pdf))
+              print('PDF_PAGES',len(document.pages))
+              for i in range(min(2,len(document.pages))):
+                page=document.pages[i]
+                t=page.extract_text() or ''
+                print('PDF_PAGE',i+1,'TEXT_LENGTH',len(t),'SAMPLE',repr(t[:1250]))
+                print('PDF_PAGE',i+1,'DATE_MATCHES',re.findall(r'\d{1,2}\s+de\s+octubre\s+de\s+2026',t,re.I))
+          except Exception as e:print('PDF_ERROR',type(e).__name__,str(e)[:120])
+          PY

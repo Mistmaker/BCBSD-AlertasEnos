@@ -1,0 +1,57 @@
+name: Respaldo de vigilancia horaria BCB-SD
+
+on:
+  # La programación de GitHub Actions puede retrasarse u omitirse.
+  # Este respaldo solo activa la vigilancia si no consta ejecución reciente.
+  schedule:
+    # Segunda capa cada 12 h (ahorro de minutos); Cloudflare continúa a intervalos de 1 min.
+    - cron: '47 */12 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'respaldo_vigilancia.py'
+      - 'test_respaldo_vigilancia.py'
+      - '.github/workflows/respaldo-vigilancia.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: respaldo-vigilancia-horaria
+  cancel-in-progress: false
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Probar decisión de respaldo
+        run: python -m unittest -v test_respaldo_vigilancia.py
+
+      - name: Consultar historial y activar vigilancia solo cuando faltó el corte
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          runs=$(gh run list --workflow vigilancia-push.yml --event schedule \
+              --branch main --limit 25 --json createdAt,status,conclusion)
+          decision=$(printf '%s' "$runs" | python respaldo_vigilancia.py)
+          if [ "$decision" = "DISPATCH" ]; then
+            echo "No hubo revisión programada reciente; solicitando una vigilancia real."
+            gh workflow run vigilancia-push.yml --ref main -f enviar_alertas=true
+            echo "Vigilancia solicitada; la entrega Push dependerá de mediciones verificadas."
+          else
+            echo "Existe revisión programada reciente. No se enviará una repetida."
+          fi

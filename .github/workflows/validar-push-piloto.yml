@@ -1,0 +1,43 @@
+name: Validar piloto Web Push
+
+# PR: verificado por «Pruebas de PR (consolidado)» (pruebas-pr.yml). Aquí solo ejecución manual.
+on:
+  push:
+    branches:
+      - piloto-push-iphone-20261011
+      - alertas-viales-colapsos-accidentes-20261011
+    paths:
+      - 'piloto-push/**'
+      - '.github/workflows/validar-push-piloto.yml'
+  workflow_dispatch:
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: piloto-push
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Validar sintaxis de JavaScript
+        run: |
+          node --check src/worker.js
+          node --check src/validate-incident.js
+          node --check scripts/cloudflare-prepare.mjs
+          node --check scripts/cloudflare-secrets.mjs
+          node --check public/app.js
+          node --check public/sw.js
+      - name: Probar validación de eventos viales
+        run: node --test test/*.test.mjs
+      - name: Validar JSON
+        run: |
+          node -e "JSON.parse(require('fs').readFileSync('package.json','utf8'))"
+          node -e "JSON.parse(require('fs').readFileSync('public/manifest.webmanifest','utf8'))"
+      - name: Comprobar bundling del Worker sin recursos reales
+        run: |
+          sed -i 's/REEMPLAZAR_ID_SUSCRIPCIONES/00000000000000000000000000000000/g; s/REEMPLAZAR_ID_ALERTAS/11111111111111111111111111111111/g' wrangler.jsonc
+          npx wrangler deploy --dry-run --outdir /tmp/push-worker-build

@@ -1,0 +1,58 @@
+name: QA origen gráfico pronóstico interactivo INAMHI
+on:
+  push:
+    branches: [feat/pronostico-grafico-oficial-20261017]
+    paths: ['.github/workflows/qa-inamhi-mapa.yml']
+permissions:
+  contents: read
+jobs:
+  investigar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Preparar navegador de prueba
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install chromium --with-deps >/dev/null
+      - name: Inspección no destructiva mapa INAMHI
+        run: |
+          node --input-type=module <<'NODE'
+          import {chromium} from 'playwright';
+          const browser=await chromium.launch({headless:true});
+          const page=await browser.newPage({viewport:{width:1360,height:1000},deviceScaleFactor:1});
+          const site='https://servicios.inamhi.gob.ec/pronostico/';
+          const events=[];
+          page.on('response',r=>{
+            if(r.url().includes('inamhi')&&events.length<80)
+              events.push({status:r.status(),url:r.url().slice(0,190),type:r.request().resourceType(),mime:r.headers()['content-type']?.slice(0,55)});
+          });
+          try {
+            await page.goto(site,{waitUntil:'domcontentloaded',timeout:45000});
+            await page.waitForTimeout(2500);
+            console.log('PAGE',JSON.stringify({url:page.url(),title:await page.title()}));
+            console.log('TEXT',JSON.stringify((await page.locator('body').innerText()).slice(0,6000)));
+            console.log('SELECTS',JSON.stringify(await page.locator('select').evaluateAll(xs=>xs.map(x=>({id:x.id,options:[...x.options].slice(0,60).map(o=>({value:o.value,text:o.textContent?.trim()}))})))));
+            console.log('SCRIPTS',JSON.stringify(await page.locator('script[src]').evaluateAll(xs=>xs.map(x=>x.src).slice(-25))));
+            console.log('IFRAMES',JSON.stringify(await page.locator('iframe').evaluateAll(xs=>xs.map(x=>({src:x.src,title:x.title})))));
+            console.log('ELEMENTS',JSON.stringify(await page.locator('a,button,[role="button"]').evaluateAll(xs=>xs.filter(x=>/Santo|pron[oó]stico|provincia|mapa/i.test(x.textContent||'')).slice(0,30).map(x=>({tag:x.tagName,id:x.id,text:x.textContent?.trim().slice(0,120),href:x.href||null})))));
+            console.log('IMAGES',JSON.stringify(await page.locator('img').evaluateAll(xs=>xs.slice(0,30).map(x=>({alt:x.alt,src:x.currentSrc?.slice(0,185),width:x.naturalWidth,height:x.naturalHeight})))));
+            console.log('NETWORK',JSON.stringify(events));
+            const select=page.locator('select').first();
+            if(await select.count()){
+              const ops=await select.locator('option').evaluateAll(xs=>xs.map(o=>({value:o.value,text:o.textContent?.trim()})));
+              const sd=ops.find(o=>/santo domingo/i.test(o.text||''));
+              if(sd){
+                await select.selectOption(sd.value);
+                const btn=page.getByRole('button',{name:/ver pronóstico/i}).first();
+                if(await btn.count()){await btn.click();await page.waitForTimeout(2000);}
+                console.log('AFTER_SANTO',JSON.stringify({url:page.url(),text:(await page.locator('body').innerText()).slice(0,4000),images:await page.locator('img').evaluateAll(xs=>xs.slice(-20).map(x=>({src:x.currentSrc?.slice(0,200),width:x.naturalWidth,height:x.naturalHeight}))) }));
+                console.log('DETAIL_NODES',JSON.stringify(await page.getByText('Santo Domingo',{exact:true}).evaluateAll(xs=>xs.slice(-10).map(x=>({parent:x.parentElement?.outerHTML?.slice(0,3200),grand:x.parentElement?.parentElement?.outerHTML?.slice(0,5500)})))));
+              }
+            }
+          }catch(e){console.log('DIAG_ERROR',String(e).slice(0,400));}
+          await browser.close();
+          NODE

@@ -1,0 +1,62 @@
+name: Diagnóstico aislado WhatsApp
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/diagnostico-whatsapp.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: diagnostico-whatsapp-unico
+  cancel-in-progress: false
+jobs:
+  comprobar:
+    if: github.run_attempt == 1 && contains(github.event.head_commit.message, '[prueba-whatsapp-unica]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Comprobar autorización y una plantilla de prueba sin modificar la aplicación
+        env:
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          WHATSAPP_DESTINATARIO: ${{ secrets.WHATSAPP_DESTINATARIO }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error,sys
+          token=os.environ.get('WHATSAPP_TOKEN','').strip()
+          phone=os.environ.get('WHATSAPP_PHONE_NUMBER_ID','').strip()
+          recipient=os.environ.get('WHATSAPP_DESTINATARIO','').strip()
+          def emit(stage,**fields):
+              print(json.dumps(dict(etapa=stage,**fields),ensure_ascii=False))
+          if not token or not phone or not recipient:
+              emit('configuracion',ok=False,motivo='Faltan secretos de la conexión existente')
+              sys.exit(1)
+          if not phone.isdigit() or not recipient.isdigit() or not 8<=len(recipient)<=15:
+              emit('configuracion',ok=False,motivo='Se requiere un identificador válido y un único destinatario configurado')
+              sys.exit(1)
+          def request(url,stage,payload=None):
+              req=urllib.request.Request(url,data=json.dumps(payload).encode() if payload else None,
+                  headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST' if payload else 'GET')
+              try:
+                  with urllib.request.urlopen(req,timeout=20) as response:
+                      data=json.loads(response.read(100000))
+                  return data
+              except urllib.error.HTTPError as e:
+                  try: detail=json.loads(e.read(10000)).get('error',{})
+                  except Exception: detail={}
+                  emit(stage,ok=False,http=e.code,codigo=detail.get('code'),subcodigo=detail.get('error_subcode'),mensajes_aceptados=0)
+                  sys.exit(1)
+              except Exception as e:
+                  emit(stage,ok=False,motivo=type(e).__name__,mensajes_aceptados=0)
+                  sys.exit(1)
+          base='https://graph.facebook.com/v26.0/'+phone
+          request(base+'?fields=id','autorizacion')
+          emit('autorizacion',ok=True)
+          payload={'messaging_product':'whatsapp','to':recipient,'type':'template',
+              'template':{'name':'hello_world','language':{'code':'en_US'}}}
+          result=request(base+'/messages','plantilla_prueba',payload)
+          accepted=bool(result.get('messages') and result['messages'][0].get('id'))
+          emit('plantilla_prueba',ok=accepted,mensajes_aceptados=int(accepted),plantilla='hello_world',
+               recepcion_fisica='Pendiente de confirmar en el teléfono',cambios_en_aplicacion=False)
+          if not accepted: sys.exit(1)
+          PY

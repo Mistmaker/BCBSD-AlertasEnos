@@ -1,0 +1,21 @@
+name: Inspeccionar campos BCB-SD
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspeccion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Obtener archivos
+        uses: actions/checkout@v4
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Inspeccionar campos sin publicar valores
+        run: python inspeccionar_campos.py

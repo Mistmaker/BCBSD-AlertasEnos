@@ -1,0 +1,47 @@
+name: QA pronóstico gráfico real (sin publicar)
+on:
+  push:
+    branches: [feat/pronostico-grafico-oficial-20261017]
+    paths: ['.github/workflows/qa-grafico-diario.yml','piloto-push/**','scripts/publicar_franja_inamhi.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: piloto-push/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalar dependencias
+        working-directory: piloto-push
+        run: npm ci --no-audit --no-fund
+      - name: Todas las pruebas
+        working-directory: piloto-push
+        run: npm test
+      - name: Compilación Worker (sin despliegue)
+        working-directory: piloto-push
+        run: npx wrangler deploy --dry-run
+      - name: Instalar extractor de imágenes oficiales
+        run: |
+          python -m pip install --quiet pymupdf==1.26.7 playwright==1.56.0
+          python -m playwright install chromium --with-deps > /dev/null
+      - name: Capturar imagen real en modo simulación (sin ningún envío)
+        env:
+          DRY_RUN: 'true'
+        run: python scripts/publicar_franja_inamhi.py
+      - name: Guardar vista previa para inspección técnica
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: franja-inamhi-preview
+          path: /tmp/franja-inamhi-preview.png
+          if-no-files-found: warn
+          retention-days: 1

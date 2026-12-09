@@ -1,0 +1,33 @@
+name: QA preenvío lluvia 20 mm/h (sin publicar)
+
+on:
+  push:
+    branches:
+      - fix/lluvia-20mm-revision-preenvio-20261017
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: piloto-push
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: piloto-push/package-lock.json
+      - name: Dependencias
+        run: npm ci --no-audit --no-fund
+      - name: Sintaxis
+        run: npm run check
+      - name: Pruebas de regresion sin notificaciones externas
+        run: npm test
+      - name: Compilar Worker sin desplegar en Cloudflare
+        run: npx wrangler deploy --dry-run

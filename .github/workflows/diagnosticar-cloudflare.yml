@@ -1,0 +1,43 @@
+name: Diagnosticar ejecución Cloudflare
+
+# PR: verificado por «Pruebas de PR (consolidado)» (pruebas-pr.yml). Aquí solo ejecución manual.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  consultar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Consultar servicio de forma pública, sin generar alertas
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+          from datetime import datetime,timezone
+          base="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev"
+          for endpoint in ("/api/health","/api/vigilancia/status","/api/cantonal"):
+              request=urllib.request.Request(base+endpoint,headers={"Accept":"application/json","User-Agent":"BCBSD-Diagnostico/1.0"})
+              with urllib.request.urlopen(request,timeout=20) as reply:
+                  data=json.load(reply)
+              print("FUENTE:",endpoint, "HTTP",reply.status)
+              if endpoint=="/api/health":
+                  print("SALUD:",json.dumps({k:data.get(k) for k in ("ok","configured","maxDevices")},ensure_ascii=False))
+              elif endpoint=="/api/vigilancia/status":
+                  fields=["monitor","lastCheckedAt","minutesSinceCheck","stale","stationsChecked",
+                          "sat2Verified","sat3Verified","newCandidates","acceptedPush","errors","officialSources"]
+                  print("VIGILANCIA:",json.dumps({k:data.get(k) for k in fields},ensure_ascii=False))
+                  if not data.get("lastCheckedAt"):
+                      print("RESULTADO: Todavía no consta una ejecución autónoma de Cloudflare.")
+                  else:
+                      print("RESULTADO: La ejecución autónoma consta en el almacenamiento del Worker.")
+              else:
+                  print("INFORME:",json.dumps({"ok":data.get("ok"),"source":data.get("source"),
+                                             "generatedAt":(data.get("report") or {}).get("generatedAt"),
+                                             "ageMinutes":data.get("ageMinutes"),
+                                             "stale":data.get("stale")},ensure_ascii=False))
+          PY

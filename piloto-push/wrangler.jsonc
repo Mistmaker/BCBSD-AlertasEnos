@@ -1,0 +1,26 @@
+{
+  "name": "vigilancia-santo-domingo-piloto",
+  "main": "./src/worker.js",
+  "compatibility_date": "2026-10-10",
+  "workers_dev": true,
+  "keep_vars": true,
+  "vars": {"RAIN_GROUP_ENABLED": "true"},
+  "durable_objects": {"bindings": [{"name": "RAIN_COORDINATOR", "class_name": "RainCoordinator"}]},
+  "migrations": [{"tag": "rain-group-v1", "new_sqlite_classes": ["RainCoordinator"]}],
+  "observability": {
+    "enabled": true,
+    "logs": {"enabled": true, "head_sampling_rate": 1}
+  },
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "kv_namespaces": [
+    {"binding": "SUBSCRIPTIONS", "id": "REEMPLAZAR_ID_SUSCRIPCIONES"},
+    {"binding": "ALERTS", "id": "REEMPLAZAR_ID_ALERTAS"}
+  ]
+}

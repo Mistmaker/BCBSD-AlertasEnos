@@ -1,0 +1,29 @@
+name: QA Waze BCB-SD (sin publicar)
+# PR: verificado por «Pruebas de PR (consolidado)» (pruebas-pr.yml). Aquí solo ejecución manual.
+on:
+  push:
+    branches: [feature/waze-aislado-seguro-20261015]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  waze-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: piloto-push
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Dependencias
+        run: npm ci --no-audit --no-fund
+      - name: Sintaxis y pruebas de todos los sistemas
+        run: |
+          node --check src/waze-monitor.js
+          node --check src/worker.js
+          npm test
+      - name: Compilar Cloudflare Worker sin desplegar
+        run: npx wrangler deploy --dry-run --outdir /tmp/bcbsd-waze-qa

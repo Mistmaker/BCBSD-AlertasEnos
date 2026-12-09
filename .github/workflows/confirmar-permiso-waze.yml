@@ -1,0 +1,41 @@
+name: Confirmar permiso Waze mapa en Cloudflare
+on:
+  push:
+    paths:
+      - ".github/workflows/confirmar-permiso-waze.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  autorizar-frame:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verificar permiso CSP real y mapa sin alertas
+        run: |
+          node --input-type=module <<'NODE'
+          const root="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev";
+          const page=await fetch(root+"/?tab=map",{cache:"no-store",signal:AbortSignal.timeout(18000)});
+          const html=await page.text();
+          const csp=page.headers.get("content-security-policy")||"";
+          const frameRule=csp.split(";").map(x=>x.trim()).find(x=>x.startsWith("frame-src "))||"";
+          if(page.status!==200||!html.includes('id="mapPanel"')||!html.includes('id="wazeMapFrame"'))
+            throw Error("Página o pestaña Mapa ausentes en producción");
+          if(frameRule!=="frame-src https://embed.waze.com")
+            throw Error("Cloudflare CSP no autoriza todavía Waze: "+frameRule);
+          if(!csp.includes("frame-ancestors 'none'")||!csp.includes("script-src 'self'")||
+            !csp.includes("connect-src 'self'"))throw Error("Protecciones originales alteradas");
+          const map=await fetch("https://embed.waze.com/es/iframe?lat=-0.253&lon=-79.175&zoom=12",{
+            redirect:"manual",signal:AbortSignal.timeout(18000)});
+          if(map.status!==200||map.headers.get("x-frame-options"))
+            throw Error("Waze no responde correctamente al marco");
+          console.log("MAPA_BCBSD: publicado");
+          console.log("WAZE_HTTP: 200");
+          console.log("CSP_FRAME_SRC: "+frameRule);
+          console.log("CONEXIONES_Y_SCRIPTS: restricciones conservadas");
+          console.log("AUTORIZACION_WAZE: confirmada en respuesta publica");
+          console.log("NO_ENVIO_NOTIFICACIONES: true");
+          NODE

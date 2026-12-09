@@ -1,0 +1,24 @@
+name: Respaldo diario PDF INAMHI
+on:
+  workflow_dispatch:
+  # Solo contingencia manual autorizada. La lectura y los mensajes INAMHI
+  # funcionan directamente en Cloudflare, sin trabajo programado de GitHub.
+permissions:
+  contents: read
+concurrency:
+  group: pronostico-pdf-respaldo
+  cancel-in-progress: false
+jobs:
+  verificar-y-publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pypdf==6.1.1
+      - name: Validar fecha del PDF y publicar aviso real con enlace oficial
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: python pronostico_pdf_respaldo.py

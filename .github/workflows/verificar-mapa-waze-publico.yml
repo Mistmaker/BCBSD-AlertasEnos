@@ -1,0 +1,47 @@
+name: Verificar pestaña Mapa Waze en producción (solo lectura)
+on:
+  push:
+    paths:
+      - ".github/workflows/verificar-mapa-waze-publico.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  comprobar-mapa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Comprobar HTML y JS publicados sin generar notificaciones
+        run: |
+          node --input-type=module <<'NODE'
+          const root="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev";
+          async function read(path){
+            const response=await fetch(root+path,{
+              headers:{accept:"text/html,application/javascript"},
+              signal:AbortSignal.timeout(18000),cache:"no-store"});
+            if(response.status!==200)throw Error(path+" no responde HTTP 200 ("+response.status+")");
+            return response.text();
+          }
+          const [html,js]=await Promise.all([read("/?tab=map"),read("/app.js")]);
+          for(const tag of ['id="tabMap"','id="mapPanel"','id="wazeMapFrame"',
+              'id="openWazeMap"','id="showWazeAlertOnMap"']){
+            if(!html.includes(tag))throw Error("Falta elemento del Mapa en producción: "+tag);
+          }
+          for(const pattern of ["embed.waze.com/es/iframe","www.waze.com/ul",
+              'name:"map",tab:"tabMap",panel:"mapPanel"',
+              'showTab("map")']){
+            if(!js.includes(pattern))throw Error("Falta funcionamiento Waze en JS: "+pattern);
+          }
+          if(!html.includes('id="tabAlerts"')||!html.includes('id="tabCantonal"')||
+             !html.includes('id="tabGuide"')||!html.includes('id="tabHealth"')||
+             !html.includes('id="tabSettings"'))
+            throw Error("Una pestaña anterior fue alterada u omitida");
+          console.log("MAPA_PUBLICADO: true");
+          console.log("WAZE_OFICIAL_EMBEBIDO: true");
+          console.log("NAVEGACION_SEIS_PESTANAS: true");
+          console.log("ENLACE_INCIDENTE: true");
+          console.log("PUBLICACION_PUSH: no se envían notificaciones");
+          NODE

@@ -1,0 +1,31 @@
+name: Diagnosticar acceso al grupo Telegram sin enviar mensajes
+on:
+  workflow_run:
+    workflows: [Publicar Vigilancia SD en Cloudflare]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  comprobar:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      contains(github.event.workflow_run.head_commit.message, '[diagnostico-grupo-telegram]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Consultar acceso actual del bot al grupo configurado
+        run: |
+          node --input-type=module <<'NODE'
+          const r=await fetch('https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev/api/admin/telegram-group-diagnostics',{
+            method:'POST',headers:{'content-type':'application/json','x-admin-token':process.env.ADMIN_TOKEN},
+            body:'{}',signal:AbortSignal.timeout(30000)});
+          const d=await r.json();
+          console.log(JSON.stringify({http:r.status,diagnostic:d.diagnostic||null}));
+          if(!r.ok||!d.ok)throw Error('Diagnóstico no disponible');
+          NODE

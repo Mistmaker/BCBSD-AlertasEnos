@@ -1,0 +1,46 @@
+name: Autodiagnóstico cifrado VAPID sin notificaciones
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/autodiagnostico-vapid.yml'
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+    steps:
+      - name: Ejecutar diagnóstico autorizado solo local sin envío Push
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,os,time,urllib.request,urllib.error
+          url="https://vigilancia-santo-domingo-piloto.rerikloco.workers.dev/api/admin/diagnose-push"
+          if not os.environ.get("ADMIN_TOKEN"): raise SystemExit("ADMIN_TOKEN no configurado")
+          for i in range(8):
+              req=urllib.request.Request(url,data=b"{}",method="POST",
+                headers={"Content-Type":"application/json","x-admin-token":os.environ["ADMIN_TOKEN"],
+                         "User-Agent":"BCBSD-QA-CIFRADO/1.0"})
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as response:
+                      result=json.loads(response.read(50000))
+                  if not result.get("ok") or result.get("notificationSent") is not False:
+                      raise SystemExit("Respuesta de diagnóstico insegura")
+                  print("AUTODIAGNOSTICO_WEBPUSH:",json.dumps(result,ensure_ascii=False))
+                  break
+              except urllib.error.HTTPError as error:
+                  if error.code==404 and i<7:
+                      time.sleep(8)
+                      continue
+                  raise
+          PY
+
+# Verificar construcción de Request sin transmisión.
+
+# Aislar opciones RequestInit y encabezados sin emitir notificaciones.
+
+# Comprobación segura de redirect manual tras parche Web Push.
